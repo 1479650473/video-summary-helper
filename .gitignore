@@ -1,0 +1,18 @@
+# 虚拟环境
+.venv/
+
+# 运行时产物（音频提取、模型缓存）
+work/
+
+# 配置（含 API Key，勿提交）
+settings.json
+records.json
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 打包产物
+dist/
+build/
+*.spec

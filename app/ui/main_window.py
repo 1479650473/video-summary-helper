@@ -1,0 +1,501 @@
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QTabWidget,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import config
+from app.models import Record, Task, TranscriptResult
+from app.services import record_store
+from app.services.summarizer import MODES, DEFAULT_MODE
+from app.ui import settings_dialog
+from app.ui.records_view import RecordsView
+from app.ui.summary_view import SummaryView
+from app.ui.transcript_view import TranscriptView
+from app.workers import (
+    FollowUpWorker,
+    PlaybackWorker,
+    SummarizeWorker,
+    TranscribeWorker,
+)
+
+VIDEO_EXTS = ("*.mp4 *.mkv *.mov *.webm *.avi *.flv *.m4v *.ts *.mp3 *.wav *.m4a *.aac")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("视频内容总结助手 - 论文修改意见提取")
+        self.resize(1280, 800)
+
+        self.settings = config.load_settings()
+        config.apply_env(self.settings)
+        self.task = Task()
+        self._worker = None
+        self._playback_worker = None
+        self.queue: list[str] = []
+        self.followup_history: list[dict] = []
+        self._last_question = ""
+        self.records: list[Record] = record_store.load_records()
+        self.mode_cfg = MODES.get(
+            self.settings.get("summary_mode", DEFAULT_MODE), MODES[DEFAULT_MODE]
+        )
+        self.mode_labels = self.mode_cfg["labels"]
+
+        self._build_ui()
+        self._build_toolbar()
+        self.statusBar().showMessage("请导入视频，开始提取修改意见")
+        self._update_state()
+
+    # ---------- UI ----------
+    def _build_ui(self) -> None:
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(8, 8, 8, 8)
+
+        info_panel = QWidget()
+        info_panel.setFixedWidth(240)
+        info = QVBoxLayout(info_panel)
+        info.addWidget(QLabel("<b>当前视频</b>"))
+        self.lbl_file = QLabel("未导入")
+        self.lbl_file.setWordWrap(True)
+        self.lbl_file.setStyleSheet("color: #333;")
+        self.lbl_info = QLabel("")
+        self.lbl_info.setWordWrap(True)
+        self.lbl_info.setStyleSheet("color: gray; font-size: 12px;")
+        info.addWidget(self.lbl_file)
+        info.addWidget(self.lbl_info)
+        self.lbl_queue = QLabel("")
+        self.lbl_queue.setStyleSheet("color: #1565C0; font-size: 12px;")
+        info.addWidget(self.lbl_queue)
+        info.addStretch(1)
+        tip = QLabel(
+            "使用流程：\n1. 导入视频/录音\n2. 等待转写字幕\n3. 点击\"生成修改意见\"\n"
+            "4. 导出 Word/Markdown\n\n可点字幕定位视频，双击字幕可修正错字。"
+        )
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: gray; font-size: 12px;")
+        info.addWidget(tip)
+        root.addWidget(info_panel)
+
+        self.tabs = QTabWidget()
+        self.transcript_view = TranscriptView()
+        self.summary_view = SummaryView()
+        self.summary_view.request_summarize.connect(self.start_summarize)
+        self.summary_view.request_followup.connect(self.start_followup)
+        self.records_view = RecordsView()
+        self.records_view.record_load_requested.connect(self.load_record)
+        self.records_view.record_deleted.connect(self._on_record_deleted)
+        self.tabs.addTab(self.transcript_view, "字幕浏览")
+        self.tabs.addTab(self.summary_view, "AI 总结")
+        self.tabs.addTab(self.records_view, "处理记录")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        root.addWidget(self.tabs, 1)
+
+        self.setCentralWidget(central)
+
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("主工具栏")
+        tb.setMovable(False)
+        self.addToolBar(tb)
+        self.act_import = tb.addAction("导入视频/录音")
+        self.act_import.triggered.connect(self.import_video)
+        self.act_retranscribe = tb.addAction("重新识别")
+        self.act_retranscribe.triggered.connect(self.retranscribe)
+        self.act_stop_queue = tb.addAction("停止队列")
+        self.act_stop_queue.triggered.connect(self.stop_queue)
+        self.act_stop_queue.setEnabled(False)
+        tb.addSeparator()
+        self.act_export_menu = QMenu(self)
+        self.act_export_sub = tb.addAction("导出 ▾")
+        self.act_export_sub.setMenu(self.act_export_menu)
+        act_txt = self.act_export_menu.addAction("导出字幕 (.txt)")
+        act_txt.triggered.connect(self.export_transcript)
+        act_md = self.act_export_menu.addAction("导出修改意见 (.md)")
+        act_md.triggered.connect(self.export_markdown)
+        act_docx = self.act_export_menu.addAction("导出修改意见 (.docx)")
+        act_docx.triggered.connect(self.export_docx)
+        tb.addSeparator()
+        self.act_settings = tb.addAction("设置")
+        self.act_settings.triggered.connect(self.open_settings)
+
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(260)
+        self.progress.setVisible(False)
+        self.statusBar().addPermanentWidget(self.progress)
+
+    # ---------- 流程 ----------
+    def import_video(self) -> None:
+        if self._worker and self._worker.isRunning():
+            QMessageBox.information(self, "提示", "正在处理中，请稍候…")
+            return
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择视频或录音文件（可多选批量处理）", "", f"媒体文件 ({VIDEO_EXTS});;所有文件 (*)"
+        )
+        if not paths:
+            return
+        if len(paths) > 1:
+            self.queue = list(paths[1:])
+            self._update_queue_label()
+        self._load_task(paths[0])
+
+    def _load_task(self, video_path: str) -> None:
+        self.task = Task(video_path=video_path)
+        self._reset_task_state()
+        self.lbl_file.setText(Path(video_path).name)
+        self.tabs.setCurrentIndex(0)
+        self.statusBar().showMessage("正在提取音频并转写字幕…")
+        self._start_transcribe(video_path)
+
+    def retranscribe(self) -> None:
+        """切换识别模型后，对当前视频重新转写（覆盖旧字幕与总结）。"""
+        if not self.task.video_path:
+            QMessageBox.information(self, "提示", "请先导入视频")
+            return
+        if self._worker and self._worker.isRunning():
+            QMessageBox.information(self, "提示", "正在处理中，请稍候…")
+            return
+        ret = QMessageBox.question(
+            self,
+            "重新识别",
+            "将用当前识别模型重新转写该视频，已有的字幕、修改意见和追问记录会被清空。继续吗？",
+        )
+        if ret != QMessageBox.Yes:
+            return
+        self._reset_task_state()
+        self.statusBar().showMessage("正在重新提取音频并转写字幕…")
+        self._start_transcribe(self.task.video_path)
+
+    def _reset_task_state(self) -> None:
+        """清空字幕/总结/追问（保留 task.video_path），并重置界面。"""
+        self.task.wav_path = ""
+        self.task.transcript = None
+        self.task.items = []
+        self.followup_history = []
+        self._last_question = ""
+        self.summary_view.chat.clear()
+        self.summary_view.show_items([])
+        self.summary_view.set_ready(False)
+        self.summary_view.set_followup_ready(False)
+        self.transcript_view.clear_video()
+        self.transcript_view.set_segments([])
+        self.lbl_info.setText("")
+        self._update_state()
+
+    def _prepare_playback(self, video_path: str) -> None:
+        """检测编码并在需要时转码，完成后把可播放路径交给字幕视图。"""
+        worker = PlaybackWorker(video_path)
+        worker.progress.connect(self.statusBar().showMessage)
+        worker.done.connect(self.transcript_view.load_video)
+        self._playback_worker = worker
+        worker.start()
+
+    def _start_transcribe(self, video_path: str) -> None:
+        worker = TranscribeWorker(video_path, self.settings)
+        worker.progress.connect(self._on_progress)
+        worker.done.connect(self._on_transcribe_done)
+        worker.error.connect(lambda msg: self._on_error(msg, "转写失败"))
+        self._set_busy(worker)
+
+    def _on_transcribe_done(self, payload) -> None:
+        wav_path, result = payload
+        self.task.wav_path = wav_path
+        self.task.transcript = result
+        self._prepare_playback(self.task.video_path)
+        self.transcript_view.set_segments(result.segments)
+        self.lbl_info.setText(
+            f"时长 {self._fmt_dur(result.duration)} · 识别语言 {result.language} · "
+            f"{len(result.segments)} 条字幕"
+        )
+        self.statusBar().showMessage("转写完成，可在 AI 总结页生成修改意见")
+        self.summary_view.set_ready(True)
+        self.tabs.setCurrentIndex(0)
+        self.progress.setVisible(False)
+        self._update_current_record()
+        self._process_queue()
+
+    def _process_queue(self) -> None:
+        """批量模式：当前视频处理完，自动处理队列中下一个。"""
+        if self.queue:
+            nxt = self.queue.pop(0)
+            self._update_queue_label()
+            self.statusBar().showMessage(f"正在处理队列中的下一个视频（剩余 {len(self.queue)} 个）…")
+            self._load_task(nxt)
+        else:
+            self._update_queue_label()
+            if self.task.transcript:
+                self.statusBar().showMessage("处理完成，可在 AI 总结页生成总结")
+
+    def stop_queue(self) -> None:
+        self.queue = []
+        self._update_queue_label()
+        self.statusBar().showMessage("已停止队列，剩余任务不再处理")
+
+    def _update_queue_label(self) -> None:
+        self.lbl_queue.setText(f"队列剩余 {len(self.queue)} 个" if self.queue else "")
+        self.act_stop_queue.setEnabled(bool(self.queue))
+
+    def start_summarize(self) -> None:
+        if not self.task.transcript:
+            QMessageBox.information(self, "提示", "请先导入视频并完成转写")
+            return
+        if not self.settings.get("api_key"):
+            ret = QMessageBox.question(
+                self, "未配置 API Key", "还没有配置 DeepSeek API Key，现在去设置吗？"
+            )
+            if ret == QMessageBox.Yes:
+                self.open_settings()
+            return
+        if not self.task.transcript.segments:
+            QMessageBox.information(self, "提示", "字幕为空，请检查视频是否含语音")
+            return
+        self.summary_view.set_summarizing(True)
+        worker = SummarizeWorker(self.task.transcript.full_text, self.settings)
+        worker.progress.connect(self._on_progress)
+        worker.done.connect(self._on_summarize_done)
+        worker.error.connect(lambda msg: self._on_error(msg, "AI 总结失败"))
+        self._set_busy(worker)
+
+    def _on_summarize_done(self, items) -> None:
+        self.task.items = items
+        self.summary_view.show_items(items, self.mode_labels)
+        self.summary_view.set_ready(True)
+        self.summary_view.set_followup_ready(bool(items))
+        self.tabs.setCurrentIndex(1)
+        self.statusBar().showMessage(f"AI 总结完成，共 {len(items)} 条修改意见")
+        self.progress.setVisible(False)
+        self._update_current_record()
+
+    def start_followup(self, question: str) -> None:
+        if not self.settings.get("api_key"):
+            self.summary_view.append_answer("未配置 API Key，请先在设置中配置。")
+            return
+        if not self.task.transcript:
+            self.summary_view.append_answer("暂无可追问的字幕内容。")
+            return
+        worker = FollowUpWorker(
+            self.task.transcript.full_text,
+            self.task.items,
+            self.followup_history,
+            question,
+            self.settings,
+        )
+        self._last_question = question
+        worker.done.connect(self._on_followup_done)
+        worker.error.connect(lambda msg: self.summary_view.append_answer(f"追问失败：{msg}"))
+        worker.start()
+        self._worker = worker
+        self.statusBar().showMessage("AI 回答中…")
+
+    def _on_followup_done(self, answer: str) -> None:
+        self.followup_history.append({"role": "user", "content": self._last_question})
+        self.followup_history.append({"role": "assistant", "content": answer})
+        self.summary_view.append_answer(answer)
+        self.statusBar().showMessage("")
+        self._update_current_record()
+
+    # ---------- 处理记录 ----------
+    def _update_current_record(self) -> None:
+        """把当前任务的最新快照写入 records 并落盘。"""
+        if not self.task.video_path:
+            return
+        transcript = self.task.transcript
+        rec = Record(
+            id="",
+            video_name=Path(self.task.video_path).name,
+            video_path=self.task.video_path,
+            created_at=record_store.now_str(),
+            duration=transcript.duration if transcript else 0.0,
+            language=transcript.language if transcript else "",
+            wav_path=self.task.wav_path,
+            segments=transcript.segments if transcript else [],
+            items=self.task.items,
+            followup=self.followup_history,
+        )
+        self.records = record_store.upsert_record(rec, self.records)
+        record_store.save_records(self.records)
+        self._refresh_records()
+
+    def _refresh_records(self) -> None:
+        self.records_view.set_records(self.records)
+
+    def load_record(self, record_id: str) -> None:
+        rec = record_store.find_record(self.records, record_id)
+        if not rec:
+            return
+        if self._worker and self._worker.isRunning():
+            QMessageBox.information(self, "提示", "正在处理中，请稍候…")
+            return
+        self.task = Task(
+            video_path=rec.video_path,
+            wav_path=rec.wav_path,
+            transcript=TranscriptResult(
+                language=rec.language, duration=rec.duration, segments=rec.segments
+            ),
+            items=rec.items,
+        )
+        self.followup_history = list(rec.followup)
+        self._last_question = ""
+        self.lbl_file.setText(rec.video_name)
+        self.lbl_info.setText(
+            f"时长 {self._fmt_dur(rec.duration)} · 识别语言 {rec.language or '未知'} · "
+            f"{len(rec.segments)} 条字幕 · 处理于 {rec.created_at}"
+        )
+        self.transcript_view.set_segments(rec.segments)
+        if Path(rec.video_path).exists():
+            self._prepare_playback(rec.video_path)
+        else:
+            self.transcript_view.clear_video()
+            self.statusBar().showMessage("原视频文件已不存在，仅可查看字幕与总结")
+        self.summary_view.show_items(rec.items, self.mode_labels)
+        self.summary_view.set_ready(bool(rec.segments))
+        self.summary_view.set_followup_ready(bool(rec.items))
+        self.summary_view.chat.clear()
+        for msg in rec.followup:
+            role = "我" if msg.get("role") == "user" else "AI"
+            self.summary_view.chat.append(f"<b>{role}：</b>{msg.get('content', '')}")
+        self.tabs.setCurrentIndex(0)
+        self._update_state()
+
+    def _on_record_deleted(self, record_id: str, delete_wav: bool) -> None:
+        if record_id:
+            rec = record_store.find_record(self.records, record_id)
+            if delete_wav and rec and rec.wav_path:
+                Path(rec.wav_path).unlink(missing_ok=True)
+            self.records = record_store.delete_record(self.records, record_id)
+            record_store.save_records(self.records)
+        self._refresh_records()
+
+    def _on_tab_changed(self, index: int) -> None:
+        if self.tabs.widget(index) is self.records_view:
+            self._refresh_records()
+
+    # ---------- 导出 ----------
+    def _export(self, suffix: str, default_name: str, save_func) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出", f"{default_name}.{suffix}", f"*{suffix}"
+        )
+        if not path:
+            return
+        try:
+            save_func(path)
+            QMessageBox.information(self, "导出成功", f"已导出：\n{path}")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "导出失败", str(e))
+
+    def export_transcript(self) -> None:
+        from app.services.exporter import export_transcript_txt
+
+        if not self.task.transcript or not self.task.transcript.segments:
+            QMessageBox.information(self, "提示", "请先导入视频并完成转写")
+            return
+        stem = Path(self.task.video_path).stem if self.task.video_path else "字幕"
+        self._export(
+            "txt",
+            f"{stem}_字幕",
+            lambda p: export_transcript_txt(
+                self.task.transcript.segments, p, Path(self.task.video_path).name
+            ),
+        )
+
+    def export_markdown(self) -> None:
+        from app.services.exporter import export_markdown
+
+        if not self.task.items:
+            QMessageBox.information(self, "提示", "请先生成总结内容")
+            return
+        stem = Path(self.task.video_path).stem if self.task.video_path else "总结"
+        self._export(
+            "md",
+            f"{stem}_{self.mode_cfg['name']}",
+            lambda p: export_markdown(
+                self.task.items,
+                p,
+                Path(self.task.video_path).name,
+                self.followup_history,
+                labels=self.mode_labels,
+                export_title=self.mode_cfg["export_title"],
+            ),
+        )
+
+    def export_docx(self) -> None:
+        from app.services.exporter import export_docx
+
+        if not self.task.items:
+            QMessageBox.information(self, "提示", "请先生成总结内容")
+            return
+        stem = Path(self.task.video_path).stem if self.task.video_path else "总结"
+        self._export(
+            "docx",
+            f"{stem}_{self.mode_cfg['name']}",
+            lambda p: export_docx(
+                self.task.items,
+                p,
+                Path(self.task.video_path).name,
+                self.followup_history,
+                labels=self.mode_labels,
+                export_title=self.mode_cfg["export_title"],
+            ),
+        )
+
+    # ---------- 设置 ----------
+    def open_settings(self) -> None:
+        dlg = settings_dialog.SettingsDialog(self.settings, self)
+        if dlg.exec():
+            self.settings = dlg.values()
+            config.save_settings(self.settings)
+            config.apply_env(self.settings)
+            self.mode_cfg = MODES.get(
+                self.settings.get("summary_mode", DEFAULT_MODE), MODES[DEFAULT_MODE]
+            )
+            self.mode_labels = self.mode_cfg["labels"]
+            if self.task.items:
+                self.summary_view.show_items(self.task.items, self.mode_labels)
+            self.statusBar().showMessage("设置已保存")
+
+    # ---------- 工具 ----------
+    def _set_busy(self, worker) -> None:
+        if self._worker and self._worker.isRunning():
+            return
+        self._worker = worker
+        worker.start()
+
+    def _on_progress(self, percent: int, message: str) -> None:
+        self.progress.setVisible(True)
+        self.progress.setValue(percent)
+        self.statusBar().showMessage(message)
+
+    def _on_error(self, msg: str, title: str) -> None:
+        self.progress.setVisible(False)
+        self.summary_view.set_ready(bool(self.task.transcript))
+        self.statusBar().showMessage(title)
+        QMessageBox.warning(self, title, msg)
+
+    def _update_state(self) -> None:
+        has_video = bool(self.task.video_path)
+        self.act_retranscribe.setEnabled(has_video)
+
+    @staticmethod
+    def _fmt_dur(sec: float) -> str:
+        h = int(sec // 3600)
+        m = int(sec % 3600 // 60)
+        s = int(sec % 60)
+        return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+    def closeEvent(self, event) -> None:
+        if self._worker and self._worker.isRunning():
+            self._worker.terminate()
+        if self._playback_worker and self._playback_worker.isRunning():
+            self._playback_worker.terminate()
+        super().closeEvent(event)
