@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -103,6 +103,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("请导入视频或拖拽文件到窗口，开始提取修改意见")
         self._update_state()
         self._restore_geometry()
+        self._maybe_show_startup_support()
+
+    # ---------- 启动弹窗 ----------
+    def _maybe_show_startup_support(self) -> None:
+        """首次/未勾选「不再提醒」时，延迟弹出支持作者弹窗。"""
+        if self._qsettings.value("support_reminder_off", "false") == "true":
+            return
+        QTimer.singleShot(800, self._show_startup_support)
+
+    def _show_startup_support(self) -> None:
+        dlg = SupportDialog(self, show_reminder=True)
+        dlg.exec()
+        if dlg.reminder_off():
+            self._qsettings.setValue("support_reminder_off", "true")
 
     # ---------- UI ----------
     def _build_ui(self) -> None:

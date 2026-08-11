@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-SPONSORS_URL = "https://github.com/sponsors/SiYuan-Chen"
+SPONSORS_URL = "https://github.com/1479650473"
 
 _QR_MAX = QSize(300, 300)
 
@@ -48,7 +49,7 @@ def _qr_label(name: str, tip: str) -> QLabel:
 class SupportDialog(QDialog):
     """微信 / 支付宝收款码 + GitHub Sponsors。"""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, show_reminder: bool = False):
         super().__init__(parent)
         self.setWindowTitle("支持作者")
         self.setMinimumSize(440, 520)
@@ -85,14 +86,27 @@ class SupportDialog(QDialog):
 
         root.addWidget(tabs, 1)
 
-        btn_sponsor = QPushButton("GitHub Sponsors 主页")
+        btn_sponsor = QPushButton("访问作者 GitHub 主页")
         btn_sponsor.setObjectName("sponsorBtn")
         btn_sponsor.clicked.connect(self._open_sponsors)
         root.addWidget(btn_sponsor)
 
+        self.chk_reminder = QCheckBox("启动时不再自动弹出")
+        self.chk_reminder.setObjectName("reminderCheck")
+        self.chk_reminder.setVisible(show_reminder)
+        self.chk_reminder.stateChanged.connect(self._on_reminder_state)
+        root.addWidget(self.chk_reminder)
+        self._reminder_off = False
+
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+    def _on_reminder_state(self, state: int) -> None:
+        self._reminder_off = bool(state)
+
+    def reminder_off(self) -> bool:
+        return self._reminder_off
 
     def _open_sponsors(self) -> None:
         QDesktopServices.openUrl(QUrl(SPONSORS_URL))
