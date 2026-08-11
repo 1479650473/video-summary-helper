@@ -1,8 +1,9 @@
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -15,8 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.models import Segment
-
-CURRENT_ROW_STYLE = "background: #FFF3C4;"
+from app.ui.icons import player_icons
+from app.ui.styles import get_palette
 
 
 def format_ts(seconds: float) -> str:
@@ -44,32 +45,78 @@ class TranscriptView(QWidget):
         left = QWidget()
         vbox = QVBoxLayout(left)
         vbox.setContentsMargins(0, 0, 0, 0)
+        vbox.setSpacing(8)
         self.video = QVideoWidget()
         self.video.setMinimumHeight(220)
         vbox.addWidget(self.video)
 
+        # ── 控制条 ──
         controls = QHBoxLayout()
+        controls.setSpacing(6)
+
+        self.btn_rewind = QPushButton()
+        self.btn_rewind.setObjectName("controlBtn")
+        self.btn_rewind.setFixedWidth(44)
+        self.btn_rewind.setToolTip("后退 5 秒")
+        self.btn_rewind.clicked.connect(lambda: self._skip(-5))
+
         self.btn_play = QPushButton("播放")
+        self.btn_play.setObjectName("primaryBtn")
+        self.btn_play.setMinimumWidth(104)
         self.btn_play.clicked.connect(self.toggle_play)
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.clicked.connect(self._player.stop)
+
+        self.btn_forward = QPushButton()
+        self.btn_forward.setObjectName("controlBtn")
+        self.btn_forward.setFixedWidth(44)
+        self.btn_forward.setToolTip("前进 5 秒")
+        self.btn_forward.clicked.connect(lambda: self._skip(5))
+
+        controls.addWidget(self.btn_rewind)
+        controls.addWidget(self.btn_play)
+        controls.addWidget(self.btn_forward)
+
         self.lbl_time = QLabel("00:00 / 00:00")
+        self.lbl_time.setObjectName("muted")
+        self.lbl_time.setMinimumWidth(92)
+        self.lbl_time.setAlignment(Qt.AlignCenter)
         self.seek_bar = QSlider(Qt.Horizontal)
         self.seek_bar.setRange(0, 1000)
         self.seek_bar.sliderMoved.connect(self._on_seek)
-        controls.addWidget(self.btn_play)
-        controls.addWidget(self.btn_stop)
-        controls.addWidget(self.seek_bar)
+        controls.addWidget(self.seek_bar, 1)
         controls.addWidget(self.lbl_time)
+
+        self.lbl_vol = QLabel()
+        self.lbl_vol.setToolTip("音量")
+        controls.addWidget(self.lbl_vol)
+        self.vol_slider = QSlider(Qt.Horizontal)
+        self.vol_slider.setRange(0, 100)
+        self.vol_slider.setValue(80)
+        self.vol_slider.setFixedWidth(80)
+        self.vol_slider.valueChanged.connect(lambda v: self._audio.setVolume(v / 100))
+        self._audio.setVolume(0.8)
+        controls.addWidget(self.vol_slider)
+
+        self.speed_combo = QComboBox()
+        self.speed_combo.addItems(["1x", "0.5x", "0.75x", "1.25x", "1.5x", "2x"])
+        self.speed_combo.setCurrentIndex(0)
+        self.speed_combo.setFixedWidth(76)
+        self.speed_combo.currentTextChanged.connect(
+            lambda t: self._player.setPlaybackRate(float(t.replace("x", "")))
+        )
+        controls.addWidget(self.speed_combo)
+
         vbox.addLayout(controls)
 
         self.lbl_play_hint = QLabel("导入视频并完成转写后，可在此播放并对照字幕")
-        self.lbl_play_hint.setStyleSheet("color: gray;")
+        self.lbl_play_hint.setObjectName("muted")
         vbox.addWidget(self.lbl_play_hint)
         splitter.addWidget(left)
 
+        # ── 字幕列表 ──
         self.list = QListWidget()
         self.list.setFont(QFont("Microsoft YaHei", 10))
+        self.list.setTextElideMode(Qt.ElideRight)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.itemClicked.connect(self._on_item_clicked)
         self.list.itemDoubleClicked.connect(self._on_item_edited)
         splitter.addWidget(self.list)
@@ -81,6 +128,17 @@ class TranscriptView(QWidget):
         self._player.durationChanged.connect(self._on_duration)
         self._player.playbackStateChanged.connect(self._on_state)
 
+        self.refresh_icons()
+
+    # ── 图标/主题 ──
+    def refresh_icons(self) -> None:
+        ic = player_icons(get_palette())
+        self.btn_rewind.setIcon(ic["back"])
+        self.btn_forward.setIcon(ic["fwd"])
+        self.lbl_vol.setPixmap(ic["volume"].pixmap(17, 17))
+        self.btn_play.setIcon(ic["play"])
+
+    # ── 播放 ──
     def load_video(self, video_path: str) -> None:
         self._player.setSource(QUrl.fromLocalFile(video_path))
         self.lbl_play_hint.setText("")
@@ -98,30 +156,47 @@ class TranscriptView(QWidget):
         self._player.stop()
         self._player.setSource(QUrl())
 
+    def refresh_highlight(self) -> None:
+        self._highlight_current(self._player.position() / 1000)
+
     def toggle_play(self) -> None:
         if self._player.playbackState() == QMediaPlayer.PlayingState:
             self._player.pause()
         else:
             self._player.play()
 
+    def _skip(self, secs: float) -> None:
+        pos = self._player.position() + int(secs * 1000)
+        dur = self._player.duration()
+        if dur > 0:
+            pos = max(0, min(pos, dur))
+            self._player.setPosition(pos)
+
     def _on_seek(self, value: int) -> None:
         if self._player.duration() > 0:
             self._player.setPosition(int(value / 1000 * self._player.duration()))
 
     def _on_duration(self, duration: int) -> None:
-        self.lbl_time.setText(f"{format_ts(self._player.position() / 1000)} / {format_ts(duration / 1000)}")
+        self.lbl_time.setText(
+            f"{format_ts(self._player.position() / 1000)} / {format_ts(duration / 1000)}"
+        )
 
     def _on_position(self, pos: int) -> None:
-        if self._player.duration() > 0:
+        dur = self._player.duration()
+        if dur > 0:
             self.seek_bar.blockSignals(True)
-            self.seek_bar.setValue(int(pos / self._player.duration() * 1000))
+            self.seek_bar.setValue(int(pos / dur * 1000))
             self.seek_bar.blockSignals(False)
-        self.lbl_time.setText(f"{format_ts(pos / 1000)} / {format_ts(self._player.duration() / 1000)}")
+        self.lbl_time.setText(f"{format_ts(pos / 1000)} / {format_ts(dur / 1000)}")
         self._highlight_current(pos / 1000)
 
     def _on_state(self, state) -> None:
-        self.btn_play.setText("暂停" if state == QMediaPlayer.PlayingState else "播放")
+        playing = state == QMediaPlayer.PlayingState
+        self.btn_play.setText("暂停" if playing else "播放")
+        ic = player_icons(get_palette())
+        self.btn_play.setIcon(ic["pause"] if playing else ic["play"])
 
+    # ── 字幕高亮 ──
     def _highlight_current(self, pos_sec: float) -> None:
         if not self.segments or self._syncing:
             return
@@ -132,16 +207,9 @@ class TranscriptView(QWidget):
                 break
         if idx < 0:
             return
-        for row in range(self.list.count()):
-            item = self.list.item(row)
-            item.setData(Qt.BackgroundRole, None)
-            item.setData(Qt.ForegroundRole, None)
-        item = self.list.item(idx)
-        item.setData(Qt.BackgroundRole, QColor("#1F4E79"))
-        item.setData(Qt.ForegroundRole, QColor("#FFFFFF"))
         if self.list.currentRow() != idx:
             self.list.setCurrentRow(idx)
-            self.list.scrollToItem(item)
+            self.list.scrollToItem(item=self.list.item(idx))
 
     def _on_item_clicked(self, item: QListWidgetItem) -> None:
         seg: Segment = item.data(Qt.UserRole)
@@ -157,7 +225,10 @@ class TranscriptView(QWidget):
             return
         item.setFlags(item.flags() | Qt.ItemIsEditable)
         self.list.editItem(item)
-        text = item.text()
-        if "]" in text:
-            text = text.split("]", 1)[1].strip()
+        raw = item.text()
+        bracket = raw.find("]")
+        if bracket >= 0:
+            text = raw[bracket + 1:].strip()
+        else:
+            text = raw.strip()
         seg.text = text

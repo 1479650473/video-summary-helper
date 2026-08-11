@@ -15,6 +15,7 @@ DEFAULT_SETTINGS = {
     "language": "zh",
     "hf_endpoint": "https://hf-mirror.com",
     "summary_mode": "paper",
+    "theme": "dark",
 }
 
 _DEPRECATED_LLM_MODELS = {"deepseek-chat", "deepseek-reasoner"}

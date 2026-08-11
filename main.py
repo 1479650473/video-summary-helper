@@ -16,6 +16,13 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("视频内容总结助手")
 
+    from app import config
+    from app.ui.styles import apply_theme
+
+    cfg = config.load_settings()
+    config.apply_env(cfg)
+    apply_theme(app, cfg.get("theme", "dark"))
+
     if args.selftest:
         from app.selftest import run_selftest
 

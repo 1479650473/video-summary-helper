@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from app import config
 from app.models import Record
+from app.ui.styles import get_palette
 
 
 def _fmt_dur(sec: float) -> str:
@@ -49,7 +51,7 @@ class DataManageDialog(QDialog):
         layout.addWidget(self.tbl, 1)
 
         self.lbl_nodata = QLabel("没有可清理的数据")
-        self.lbl_nodata.setStyleSheet("color: gray;")
+        self.lbl_nodata.setObjectName("muted")
         self.lbl_nodata.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.lbl_nodata)
 
@@ -57,9 +59,11 @@ class DataManageDialog(QDialog):
         self._load_items()
 
         buttons = QDialogButtonBox()
-        self.btn_delete = buttons.addButton("删除选中", QDialogButtonBox.DestructiveRole)
-        self.btn_delete.clicked.connect(self._delete_selected)
-        buttons.addButton(QDialogButtonBox.Close)
+        btn_delete = buttons.addButton("删除选中", QDialogButtonBox.DestructiveRole)
+        btn_delete.setObjectName("dangerBtn")
+        btn_delete.clicked.connect(self._delete_selected)
+        btn_close = buttons.addButton(QDialogButtonBox.Close)
+        btn_close.setObjectName("secondaryBtn")
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
@@ -129,23 +133,34 @@ class DataManageDialog(QDialog):
 
 
 class RecordsView(QWidget):
-    """处理记录：表格展示历史，可载入/删除，含数据管理入口。"""
+    """处理记录：表格展示历史，可载入/删除，含搜索筛选、数据管理入口。"""
 
     record_load_requested = Signal(str)
     record_deleted = Signal(str, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._records: list[Record] = []
+        self._search_text = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
 
         top = QHBoxLayout()
         top.addWidget(QLabel("<b>处理记录</b>"))
-        hint = QLabel("双击记录可重新载入查看；右键可删除")
-        hint.setStyleSheet("color: gray;")
+        hint = QLabel("双击载入，右键更多操作")
+        hint.setObjectName("muted")
         top.addWidget(hint)
         top.addStretch(1)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("搜索视频名称…")
+        self.search_input.setFixedWidth(200)
+        self.search_input.textChanged.connect(self._on_search)
+        top.addWidget(self.search_input)
+
         self.btn_manage = QPushButton("数据管理")
+        self.btn_manage.setObjectName("secondaryBtn")
         self.btn_manage.clicked.connect(self.open_data_manage)
         top.addWidget(self.btn_manage)
         layout.addLayout(top)
@@ -157,20 +172,33 @@ class RecordsView(QWidget):
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl.setSortingEnabled(True)
+        self.tbl.setAlternatingRowColors(True)
         self.tbl.itemDoubleClicked.connect(self._on_double_clicked)
         self.tbl.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tbl.customContextMenuRequested.connect(self._on_context_menu)
         layout.addWidget(self.tbl, 1)
 
         self.lbl_empty = QLabel("暂无处理记录。导入视频并完成转写后，记录会自动出现在这里。")
-        self.lbl_empty.setStyleSheet("color: gray;")
+        self.lbl_empty.setObjectName("emptyHint")
         self.lbl_empty.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.lbl_empty)
 
     def set_records(self, records: list[Record]) -> None:
+        self._records = records
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        records = self._records
+        if self._search_text:
+            keyword = self._search_text.lower()
+            records = [r for r in records if keyword in r.video_name.lower()]
+
+        self.tbl.setSortingEnabled(False)
         self.tbl.setRowCount(len(records))
         self.lbl_empty.setVisible(not records)
         self.tbl.setVisible(bool(records))
+
         for i, r in enumerate(records):
             name = QTableWidgetItem(r.video_name)
             name.setData(Qt.UserRole, r.id)
@@ -180,12 +208,18 @@ class RecordsView(QWidget):
             seg_item = QTableWidgetItem(str(len(r.segments)))
             item_count = QTableWidgetItem(str(len(r.items)))
             if r.items:
-                item_count.setForeground(QColor("#1565C0"))
+                item_count.setForeground(QColor(get_palette()["primary"]))
             self.tbl.setItem(i, 0, name)
             self.tbl.setItem(i, 1, time_item)
             self.tbl.setItem(i, 2, dur_item)
             self.tbl.setItem(i, 3, seg_item)
             self.tbl.setItem(i, 4, item_count)
+
+        self.tbl.setSortingEnabled(True)
+
+    def _on_search(self, text: str) -> None:
+        self._search_text = text.strip()
+        self._apply_filter()
 
     def _selected_id(self) -> str | None:
         row = self.tbl.currentRow()

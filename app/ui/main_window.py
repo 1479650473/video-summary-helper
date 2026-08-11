@@ -1,7 +1,9 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -9,6 +11,8 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QProgressBar,
+    QPushButton,
+    QSizePolicy,
     QTabWidget,
     QToolBar,
     QVBoxLayout,
@@ -19,7 +23,7 @@ from app import config
 from app.models import Record, Task, TranscriptResult
 from app.services import record_store
 from app.services.summarizer import MODES, DEFAULT_MODE
-from app.ui import settings_dialog
+from app.ui import icons, settings_dialog, styles
 from app.ui.records_view import RecordsView
 from app.ui.summary_view import SummaryView
 from app.ui.transcript_view import TranscriptView
@@ -36,13 +40,16 @@ VIDEO_EXTS = ("*.mp4 *.mkv *.mov *.webm *.avi *.flv *.m4v *.ts *.mp3 *.wav *.m4a
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("视频内容总结助手 - 论文修改意见提取")
+        self.setWindowTitle("视频内容总结助手")
         self.resize(1280, 800)
+        self.setAcceptDrops(True)
+        self.setWindowIcon(icons.make_app_icon())
 
         self.settings = config.load_settings()
         config.apply_env(self.settings)
         self.task = Task()
         self._worker = None
+        self._followup_worker = None
         self._playback_worker = None
         self.queue: list[str] = []
         self.followup_history: list[dict] = []
@@ -52,42 +59,77 @@ class MainWindow(QMainWindow):
             self.settings.get("summary_mode", DEFAULT_MODE), MODES[DEFAULT_MODE]
         )
         self.mode_labels = self.mode_cfg["labels"]
+        self._qsettings = QSettings("VideoSummaryHelper", "MainWindow")
 
         self._build_ui()
         self._build_toolbar()
-        self.statusBar().showMessage("请导入视频，开始提取修改意见")
+        self._setup_shortcuts()
+        self.statusBar().showMessage("请导入视频或拖拽文件到窗口，开始提取修改意见")
         self._update_state()
+        self._restore_geometry()
 
     # ---------- UI ----------
     def _build_ui(self) -> None:
         central = QWidget()
         root = QHBoxLayout(central)
         root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(10)
 
-        info_panel = QWidget()
-        info_panel.setFixedWidth(240)
-        info = QVBoxLayout(info_panel)
-        info.addWidget(QLabel("<b>当前视频</b>"))
+        self.info_panel = QWidget()
+        self.info_panel.setObjectName("infoPanel")
+        self.info_panel.setAttribute(Qt.WA_StyledBackground, True)
+        self.info_panel.setFixedWidth(240)
+        self.info_panel.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self._info_expanded = True
+
+        info = QVBoxLayout(self.info_panel)
+        info.setContentsMargins(10, 10, 10, 10)
+        info.setSpacing(6)
+
+        toggle_row = QHBoxLayout()
+        self.lbl_info_title = QLabel("<b>当前视频</b>")
+        toggle_row.addWidget(self.lbl_info_title)
+        toggle_row.addStretch(1)
+        self.btn_toggle_sidebar = QPushButton("\u25C0")
+        self.btn_toggle_sidebar.setObjectName("sidebarToggle")
+        self.btn_toggle_sidebar.setFixedSize(28, 28)
+        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
+        toggle_row.addWidget(self.btn_toggle_sidebar)
+        info.addLayout(toggle_row)
+
+        self.sidebar_content = QWidget()
+        sc = QVBoxLayout(self.sidebar_content)
+        sc.setContentsMargins(0, 0, 0, 0)
+        sc.setSpacing(6)
+        file_row = QHBoxLayout()
+        file_row.setSpacing(6)
+        self.lbl_file_icon = QLabel()
+        self.lbl_file_icon.setObjectName("fileIcon")
+        self.lbl_file_icon.setFixedWidth(18)
+        file_row.addWidget(self.lbl_file_icon, 0, Qt.AlignTop)
         self.lbl_file = QLabel("未导入")
+        self.lbl_file.setObjectName("fileLabel")
         self.lbl_file.setWordWrap(True)
-        self.lbl_file.setStyleSheet("color: #333;")
+        file_row.addWidget(self.lbl_file, 1)
+        sc.addLayout(file_row)
         self.lbl_info = QLabel("")
+        self.lbl_info.setObjectName("infoLabel")
         self.lbl_info.setWordWrap(True)
-        self.lbl_info.setStyleSheet("color: gray; font-size: 12px;")
-        info.addWidget(self.lbl_file)
-        info.addWidget(self.lbl_info)
+        sc.addWidget(self.lbl_info)
         self.lbl_queue = QLabel("")
-        self.lbl_queue.setStyleSheet("color: #1565C0; font-size: 12px;")
-        info.addWidget(self.lbl_queue)
-        info.addStretch(1)
+        self.lbl_queue.setObjectName("queueLabel")
+        sc.addWidget(self.lbl_queue)
+        sc.addStretch(1)
         tip = QLabel(
-            "使用流程：\n1. 导入视频/录音\n2. 等待转写字幕\n3. 点击\"生成修改意见\"\n"
-            "4. 导出 Word/Markdown\n\n可点字幕定位视频，双击字幕可修正错字。"
+            "使用流程：\n1. 导入视频/录音（可拖拽）\n2. 自动转写字幕\n"
+            "3. AI 生成总结\n4. 导出文档"
         )
+        tip.setObjectName("tipLabel")
         tip.setWordWrap(True)
-        tip.setStyleSheet("color: gray; font-size: 12px;")
-        info.addWidget(tip)
-        root.addWidget(info_panel)
+        sc.addWidget(tip)
+        info.addWidget(self.sidebar_content)
+        root.addWidget(self.info_panel)
+        self._refresh_sidebar_icon()
 
         self.tabs = QTabWidget()
         self.transcript_view = TranscriptView()
@@ -108,7 +150,10 @@ class MainWindow(QMainWindow):
     def _build_toolbar(self) -> None:
         tb = QToolBar("主工具栏")
         tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tb.setIconSize(QSize(17, 17))
         self.addToolBar(tb)
+
         self.act_import = tb.addAction("导入视频/录音")
         self.act_import.triggered.connect(self.import_video)
         self.act_retranscribe = tb.addAction("重新识别")
@@ -118,7 +163,7 @@ class MainWindow(QMainWindow):
         self.act_stop_queue.setEnabled(False)
         tb.addSeparator()
         self.act_export_menu = QMenu(self)
-        self.act_export_sub = tb.addAction("导出 ▾")
+        self.act_export_sub = tb.addAction("导出")
         self.act_export_sub.setMenu(self.act_export_menu)
         act_txt = self.act_export_menu.addAction("导出字幕 (.txt)")
         act_txt.triggered.connect(self.export_transcript)
@@ -129,6 +174,9 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         self.act_settings = tb.addAction("设置")
         self.act_settings.triggered.connect(self.open_settings)
+        self.act_about = tb.addAction("关于")
+        self.act_about.triggered.connect(self._about)
+        self._refresh_tool_icons()
 
         self.progress = QProgressBar()
         self.progress.setFixedWidth(260)
@@ -145,6 +193,9 @@ class MainWindow(QMainWindow):
         )
         if not paths:
             return
+        self._ingest_files(paths)
+
+    def _ingest_files(self, paths: list[str]) -> None:
         if len(paths) > 1:
             self.queue = list(paths[1:])
             self._update_queue_label()
@@ -153,7 +204,9 @@ class MainWindow(QMainWindow):
     def _load_task(self, video_path: str) -> None:
         self.task = Task(video_path=video_path)
         self._reset_task_state()
-        self.lbl_file.setText(Path(video_path).name)
+        fname = Path(video_path).name
+        self.lbl_file.setText(fname)
+        self.setWindowTitle(f"视频内容总结助手 - {fname}")
         self.tabs.setCurrentIndex(0)
         self.statusBar().showMessage("正在提取音频并转写字幕…")
         self._start_transcribe(video_path)
@@ -184,7 +237,7 @@ class MainWindow(QMainWindow):
         self.task.items = []
         self.followup_history = []
         self._last_question = ""
-        self.summary_view.chat.clear()
+        self.summary_view.clear_chat()
         self.summary_view.show_items([])
         self.summary_view.set_ready(False)
         self.summary_view.set_followup_ready(False)
@@ -294,8 +347,8 @@ class MainWindow(QMainWindow):
         self._last_question = question
         worker.done.connect(self._on_followup_done)
         worker.error.connect(lambda msg: self.summary_view.append_answer(f"追问失败：{msg}"))
+        self._followup_worker = worker
         worker.start()
-        self._worker = worker
         self.statusBar().showMessage("AI 回答中…")
 
     def _on_followup_done(self, answer: str) -> None:
@@ -361,10 +414,10 @@ class MainWindow(QMainWindow):
         self.summary_view.show_items(rec.items, self.mode_labels)
         self.summary_view.set_ready(bool(rec.segments))
         self.summary_view.set_followup_ready(bool(rec.items))
-        self.summary_view.chat.clear()
+        self.summary_view.clear_chat()
         for msg in rec.followup:
-            role = "我" if msg.get("role") == "user" else "AI"
-            self.summary_view.chat.append(f"<b>{role}：</b>{msg.get('content', '')}")
+            role = "user" if msg.get("role") == "user" else "assistant"
+            self.summary_view.add_message(role, msg.get("content", ""))
         self.tabs.setCurrentIndex(0)
         self._update_state()
 
@@ -462,7 +515,37 @@ class MainWindow(QMainWindow):
             self.mode_labels = self.mode_cfg["labels"]
             if self.task.items:
                 self.summary_view.show_items(self.task.items, self.mode_labels)
+            self._apply_theme()
             self.statusBar().showMessage("设置已保存")
+        else:
+            self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        """应用当前主题设置，并刷新所有需要代码取色的视图。"""
+        styles.apply_theme(QApplication.instance(), self.settings.get("theme", "dark"))
+        self._refresh_tool_icons()
+        self._refresh_sidebar_icon()
+        self.transcript_view.refresh_icons()
+        if self.task.transcript:
+            self.transcript_view.set_segments(self.task.transcript.segments)
+            self.transcript_view.refresh_highlight()
+        if self.task.items:
+            self.summary_view.show_items(self.task.items, self.mode_labels)
+
+    def _refresh_tool_icons(self) -> None:
+        ic = icons.tool_icons(styles.get_palette())
+        self.act_import.setIcon(ic["import"])
+        self.act_retranscribe.setIcon(ic["retranscribe"])
+        self.act_stop_queue.setIcon(ic["stop"])
+        self.act_export_sub.setIcon(ic["export"])
+        self.act_settings.setIcon(ic["settings"])
+        self.act_about.setIcon(ic["about"])
+
+    def _refresh_sidebar_icon(self) -> None:
+        pal = styles.get_palette()
+        self.lbl_file_icon.setPixmap(
+            icons.icon_folder(pal["primary"]).pixmap(QSize(16, 16))
+        )
 
     # ---------- 工具 ----------
     def _set_busy(self, worker) -> None:
@@ -493,9 +576,98 @@ class MainWindow(QMainWindow):
         s = int(sec % 60)
         return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
+    # ---------- 快捷键 ----------
+    def _setup_shortcuts(self) -> None:
+        QShortcut("Ctrl+O", self, self.import_video)
+        QShortcut("Ctrl+Q", self, self.close)
+
+    # ---------- 拖拽导入 ----------
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.toLocalFile().lower().endswith(
+                    (".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv",
+                     ".m4v", ".ts", ".mp3", ".wav", ".m4a", ".aac")
+                ):
+                    event.acceptProposedAction()
+                    return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        paths = [url.toLocalFile() for url in event.mimeData().urls()]
+        valid = [p for p in paths if Path(p).suffix.lower() in (
+            ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".m4v", ".ts",
+            ".mp3", ".wav", ".m4a", ".aac"
+        )]
+        if not valid:
+            return
+        if self._worker and self._worker.isRunning():
+            QMessageBox.information(self, "提示", "正在处理中，请稍候…")
+            return
+        self._ingest_files(valid)
+
+    # ---------- 侧边栏 ----------
+    def _toggle_sidebar(self) -> None:
+        self._info_expanded = not self._info_expanded
+        if self._info_expanded:
+            self.info_panel.setFixedWidth(240)
+            self.btn_toggle_sidebar.setText("\u25C0")
+            self.sidebar_content.setVisible(True)
+        else:
+            self.info_panel.setFixedWidth(48)
+            self.btn_toggle_sidebar.setText("\u25B6")
+            self.sidebar_content.setVisible(False)
+
+    # ---------- 关于 ----------
+    def _about(self) -> None:
+        QMessageBox.about(
+            self,
+            "关于 视频内容总结助手",
+            "<h3>视频内容总结助手 v1.0.0</h3>"
+            "<p>一款 Windows 桌面工具，用于视频/录音转字幕并 AI 生成总结。</p>"
+            "<p>使用本地 Whisper 模型进行语音识别，配合 DeepSeek 大模型生成结构化内容。</p>"
+            "<p><b>核心技术：</b>faster-whisper (ASR) · DeepSeek V4 (LLM) · PySide6 (GUI)</p>"
+            "<p><b>开源协议：</b>Apache License 2.0</p>"
+            "<p><a href='https://github.com/1479650473/video-summary-helper'>GitHub 仓库</a></p>",
+        )
+
+    # ---------- 窗口记忆 ----------
+    def _restore_geometry(self) -> None:
+        geo = self._qsettings.value("geometry")
+        if geo:
+            self.restoreGeometry(geo)
+        collapsed = self._qsettings.value("sidebar_collapsed", "false") == "true"
+        if collapsed:
+            self._toggle_sidebar()
+
+    def _save_geometry(self) -> None:
+        self._qsettings.setValue("geometry", self.saveGeometry())
+        self._qsettings.setValue("sidebar_collapsed", "true" if not self._info_expanded else "false")
+
     def closeEvent(self, event) -> None:
+        busy = False
+        if self._worker and self._worker.isRunning():
+            busy = True
+        if self._followup_worker and self._followup_worker.isRunning():
+            busy = True
+        if self._playback_worker and self._playback_worker.isRunning():
+            busy = True
+        if busy:
+            ret = QMessageBox.question(
+                self, "确认退出", "正在处理任务，退出将中断当前操作。确定退出吗？"
+            )
+            if ret != QMessageBox.Yes:
+                event.ignore()
+                return
         if self._worker and self._worker.isRunning():
             self._worker.terminate()
+        if self._followup_worker and self._followup_worker.isRunning():
+            self._followup_worker.terminate()
         if self._playback_worker and self._playback_worker.isRunning():
             self._playback_worker.terminate()
+        self._save_geometry()
         super().closeEvent(event)
