@@ -240,6 +240,22 @@ def make_app_icon(size: int = 256) -> QIcon:
     return QIcon(pm)
 
 
+def icon_heart(color: str, size: int = 48) -> QIcon:
+    pm, p = _canvas(size)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    w = size
+    path = QPainterPath()
+    path.moveTo(w * 0.50, w * 0.88)
+    path.cubicTo(w * 0.14, w * 0.60, w * 0.10, w * 0.28, w * 0.30, w * 0.22)
+    path.cubicTo(w * 0.40, w * 0.19, w * 0.47, w * 0.28, w * 0.50, w * 0.38)
+    path.cubicTo(w * 0.53, w * 0.28, w * 0.60, w * 0.19, w * 0.70, w * 0.22)
+    path.cubicTo(w * 0.90, w * 0.28, w * 0.86, w * 0.60, w * 0.50, w * 0.88)
+    p.drawPath(path)
+    p.end()
+    return QIcon(pm)
+
+
 def tool_icons(palette: dict) -> dict:
     """当前主题下工具栏图标集合。"""
     col = palette["text_secondary"]
@@ -250,6 +266,7 @@ def tool_icons(palette: dict) -> dict:
         "export": icon_export(col),
         "settings": make_gear_icon(color=col),
         "about": icon_info(col),
+        "support": icon_heart(col),
     }
 
 

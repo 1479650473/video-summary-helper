@@ -479,7 +479,27 @@ QLabel#muted { color: $text_muted; font-size: 12px; }
 QLabel#secondary { color: $text_secondary; font-size: 12px; }
 QLabel#accent { color: $primary; }
 QLabel#emptyHint { color: $text_muted; font-size: 14px; }
-""")
+
+/* ══ 支持作者 / 关于 ══ */
+QLabel#headline { font-size: 15px; font-weight: 600; color: $text; }
+QFrame#qrPage {
+    background-color: $surface_alt;
+    border: 1px solid $border;
+    border-radius: 12px;
+}
+QPushButton#sponsorBtn {
+    background-color: $surface_alt;
+    color: $text_secondary;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-weight: normal;
+}
+QPushButton#sponsorBtn:hover {
+    background-color: $primary_bg;
+    border-color: $primary;
+    color: $primary;
+}""")
 
 
 # ───────────────────────────── 接口 ─────────────────────────────

@@ -26,6 +26,7 @@ from app.services.summarizer import MODES, DEFAULT_MODE
 from app.ui import icons, settings_dialog, styles
 from app.ui.records_view import RecordsView
 from app.ui.summary_view import SummaryView
+from app.ui.support_dialog import AboutDialog, SupportDialog
 from app.ui.transcript_view import TranscriptView
 from app.workers import (
     FollowUpWorker,
@@ -210,6 +211,8 @@ class MainWindow(QMainWindow):
         act_docx = self.act_export_menu.addAction("导出修改意见 (.docx)")
         act_docx.triggered.connect(self.export_docx)
         tb.addSeparator()
+        self.act_support = tb.addAction("支持作者")
+        self.act_support.triggered.connect(self._open_support)
         self.act_settings = tb.addAction("设置")
         self.act_settings.triggered.connect(self.open_settings)
         self.act_about = tb.addAction("关于")
@@ -577,6 +580,7 @@ class MainWindow(QMainWindow):
         self.act_retranscribe.setIcon(ic["retranscribe"])
         self.act_stop_queue.setIcon(ic["stop"])
         self.act_export_sub.setIcon(ic["export"])
+        self.act_support.setIcon(ic["support"])
         self.act_settings.setIcon(ic["settings"])
         self.act_about.setIcon(ic["about"])
 
@@ -661,18 +665,12 @@ class MainWindow(QMainWindow):
             self.btn_toggle_sidebar.setText("\u25B6")
             self.sidebar_content.setVisible(False)
 
-    # ---------- 关于 ----------
+    # ---------- 关于 / 支持作者 ----------
+    def _open_support(self) -> None:
+        SupportDialog(self).exec()
+
     def _about(self) -> None:
-        QMessageBox.about(
-            self,
-            "关于 视频内容总结助手",
-            "<h3>视频内容总结助手 v1.0.0</h3>"
-            "<p>一款 Windows 桌面工具，用于视频/录音转字幕并 AI 生成总结。</p>"
-            "<p>使用本地 Whisper 模型进行语音识别，配合 DeepSeek 大模型生成结构化内容。</p>"
-            "<p><b>核心技术：</b>faster-whisper (ASR) · DeepSeek V4 (LLM) · PySide6 (GUI)</p>"
-            "<p><b>开源协议：</b>Apache License 2.0</p>"
-            "<p><a href='https://github.com/1479650473/video-summary-helper'>GitHub 仓库</a></p>",
-        )
+        AboutDialog(self).exec()
 
     # ---------- 窗口记忆 ----------
     def resizeEvent(self, event) -> None:
