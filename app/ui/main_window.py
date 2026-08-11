@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt
-from PySide6.QtGui import QShortcut
+from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -35,6 +35,41 @@ from app.workers import (
 )
 
 VIDEO_EXTS = ("*.mp4 *.mkv *.mov *.webm *.avi *.flv *.m4v *.ts *.mp3 *.wav *.m4a *.aac")
+
+
+class _WatermarkLabel(QLabel):
+    """右下角半透明署名水印：鼠标穿透，不影响任何交互。"""
+
+    TEXT = "developed by SiYuan-Chen · github.com/SiYuan-Chen"
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setText(self.TEXT)
+        self.setWordWrap(False)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setStyleSheet(
+            "background: transparent;"
+            "font-size: 11px;"
+            "font-weight: 500;"
+            "letter-spacing: 0.5px;"
+            "color: rgba(150, 160, 185, 0.28);"
+        )
+        self.adjustSize()
+
+    def apply_palette(self, pal: dict) -> None:
+        color = QColor(pal["text"])
+        color.setAlpha(28)
+        self.setStyleSheet(
+            "background: transparent;"
+            "font-size: 11px;"
+            "font-weight: 500;"
+            "letter-spacing: 0.5px;"
+            f"color: rgba({color.red()}, {color.green()}, {color.blue()}, 0.28);"
+        )
+        self.adjustSize()
+
+    def place(self, w: int, h: int) -> None:
+        self.move(w - self.width() - 14, h - self.height() - 10)
 
 
 class MainWindow(QMainWindow):
@@ -146,6 +181,9 @@ class MainWindow(QMainWindow):
         root.addWidget(self.tabs, 1)
 
         self.setCentralWidget(central)
+
+        self.watermark = _WatermarkLabel(central)
+        self.watermark.raise_()
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("主工具栏")
@@ -525,6 +563,7 @@ class MainWindow(QMainWindow):
         styles.apply_theme(QApplication.instance(), self.settings.get("theme", "dark"))
         self._refresh_tool_icons()
         self._refresh_sidebar_icon()
+        self.watermark.apply_palette(styles.get_palette())
         self.transcript_view.refresh_icons()
         if self.task.transcript:
             self.transcript_view.set_segments(self.task.transcript.segments)
@@ -636,6 +675,10 @@ class MainWindow(QMainWindow):
         )
 
     # ---------- 窗口记忆 ----------
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.watermark.place(self.centralWidget().width(), self.centralWidget().height())
+
     def _restore_geometry(self) -> None:
         geo = self._qsettings.value("geometry")
         if geo:
