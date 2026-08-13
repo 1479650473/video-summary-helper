@@ -24,7 +24,7 @@ def main() -> int:
     apply_theme(app, cfg.get("theme", "dark"))
 
     if args.selftest:
-        from app.selftest import run_selftest
+        from app.services.selftest import run_selftest
 
         return run_selftest(app, args.selftest)
 

@@ -54,8 +54,7 @@ python -m venv .venv
 ## 打包为独立应用（无需 Python 环境）
 
 ```powershell
-# 1. 安装 PyInstaller 并打包（spec 已配置资源与图标）
-.\.venv\Scripts\pip install pyinstaller
+# 打包（PyInstaller 已在 requirements.txt 中）
 .\.venv\Scripts\python -m PyInstaller "视频总结助手.spec" --noconfirm --clean
 ```
 
@@ -113,7 +112,8 @@ app/
 │   ├── summarizer.py        # DeepSeek 总结（三种模式）+ 追问
 │   ├── exporter.py          # 字幕/总结导出（txt/Markdown/Word）
 │   ├── record_store.py      # 处理记录存取（records.json）
-│   └── updater.py           # 自动更新检查（GitHub Releases）
+│   ├── updater.py           # 自动更新检查（GitHub Releases）
+│   └── selftest.py          # 打包自检（--selftest）
 └── ui/
     ├── main_window.py       # 主窗口
     ├── transcript_view.py   # 字幕同步浏览/编辑
@@ -121,6 +121,7 @@ app/
     ├── records_view.py      # 处理记录 + 数据管理
     ├── settings_dialog.py   # 设置页
     ├── support_dialog.py    # 支持作者 / 关于对话框
+    ├── help_dialog.py       # 帮助窗口（教程/常见问题）
     ├── icons.py             # 自绘线性图标
     └── styles.py            # 亮/暗主题 QSS
 ```

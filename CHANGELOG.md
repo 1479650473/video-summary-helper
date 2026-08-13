@@ -2,6 +2,14 @@
 
 本项目所有重要变更均记录在此文件中。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [v1.1.6] - 2026-08-13
+
+### 内部整理（未发布新版本）
+
+- `selftest.py` 移入 `app/services/` 目录（与其它服务模块统一）
+- `requirements.txt` 声明打包依赖 pyinstaller
+- README 项目结构同步最新文件清单（help_dialog / selftest）
+
 ## [v1.1.5] - 2026-08-13
 
 ### 新增
