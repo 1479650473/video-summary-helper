@@ -23,10 +23,10 @@ def is_newer(tag: str, current: str) -> bool:
 
 
 class UpdateChecker(QObject):
-    """异步检查 GitHub 最新 Release，任何失败静默结束。"""
+    """异步检查 GitHub 最新 Release。失败时 checked 携带 success=False，不单独报错。"""
 
     update_found = Signal(str)
-    checked = Signal()
+    checked = Signal(bool, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -43,15 +43,15 @@ class UpdateChecker(QObject):
     def _on_finished(self, reply: QNetworkReply) -> None:
         reply.deleteLater()
         if reply.error() != QNetworkReply.NoError:
-            self.checked.emit()
+            self.checked.emit(False, "")
             return
         try:
             info = json.loads(bytes(reply.readAll()).decode("utf-8"))
             tag = str(info.get("tag_name", "")).strip()
         except (ValueError, UnicodeDecodeError, AttributeError):
-            self.checked.emit()
+            self.checked.emit(False, "")
             return
         if is_newer(tag, config.APP_VERSION):
             self.update_found.emit(tag)
         else:
-            self.checked.emit()
+            self.checked.emit(True, tag)

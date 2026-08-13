@@ -7,7 +7,7 @@ SETTINGS_FILE = APP_DIR / "settings.json"
 RECORDS_FILE = APP_DIR / "records.json"
 WORK_DIR = APP_DIR / "work"
 
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 REPO_URL = "https://github.com/1479650473/video-summary-helper"
 
 DEFAULT_SETTINGS = {

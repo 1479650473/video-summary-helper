@@ -25,6 +25,7 @@ from app.services import record_store
 from app.services.summarizer import MODES, DEFAULT_MODE
 from app.services.updater import RELEASE_URL, UpdateChecker
 from app.ui import icons, settings_dialog, styles
+from app.ui.help_dialog import HelpDialog
 from app.ui.records_view import RecordsView
 from app.ui.summary_view import SummaryView
 from app.ui.support_dialog import AboutDialog, SupportDialog
@@ -118,14 +119,14 @@ class MainWindow(QMainWindow):
     def _check_update(self) -> None:
         self._updater = UpdateChecker(self)
         self._updater.update_found.connect(self._on_update_found)
-        self._updater.checked.connect(self._on_update_checked)
+        self._updater.checked.connect(lambda ok, _tag: self._on_update_checked(ok))
         self._updater.start()
 
-    def _on_update_checked(self) -> None:
+    def _on_update_checked(self, _success: bool) -> None:
         self._qsettings.setValue("update_check_date", QDate.currentDate().toString("yyyy-MM-dd"))
 
     def _on_update_found(self, tag: str) -> None:
-        self._on_update_checked()
+        self._on_update_checked(True)
         if self._qsettings.value("update_ignored_version") == tag:
             return
         box = QMessageBox(self)
@@ -266,6 +267,8 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         self.act_support = tb.addAction("支持作者")
         self.act_support.triggered.connect(self._open_support)
+        self.act_help = tb.addAction("帮助")
+        self.act_help.triggered.connect(self._open_help)
         self.act_settings = tb.addAction("设置")
         self.act_settings.triggered.connect(self.open_settings)
         self.act_about = tb.addAction("关于")
@@ -634,6 +637,7 @@ class MainWindow(QMainWindow):
         self.act_stop_queue.setIcon(ic["stop"])
         self.act_export_sub.setIcon(ic["export"])
         self.act_support.setIcon(ic["support"])
+        self.act_help.setIcon(ic["help"])
         self.act_settings.setIcon(ic["settings"])
         self.act_about.setIcon(ic["about"])
 
@@ -724,6 +728,26 @@ class MainWindow(QMainWindow):
 
     def _about(self) -> None:
         AboutDialog(self).exec()
+
+    # ---------- 帮助 ----------
+    def _open_help(self) -> None:
+        dlg = HelpDialog(self)
+        dlg.check_update_requested.connect(lambda: self._manual_check_update(dlg))
+        dlg.exec()
+
+    def _manual_check_update(self, dlg: HelpDialog) -> None:
+        dlg.set_status("正在检查更新…", busy=True)
+        self._updater = UpdateChecker(self)
+        self._updater.update_found.connect(self._on_update_found)
+        self._updater.checked.connect(lambda ok, _tag: self._manual_update_done(dlg, ok))
+        self._updater.start()
+
+    def _manual_update_done(self, dlg: HelpDialog, ok: bool) -> None:
+        dlg.set_status("")
+        if ok:
+            dlg.set_status(f"当前已是最新版本 v{config.APP_VERSION}")
+        else:
+            dlg.set_status("检查失败，请检查网络连接")
 
     # ---------- 窗口记忆 ----------
     def resizeEvent(self, event) -> None:

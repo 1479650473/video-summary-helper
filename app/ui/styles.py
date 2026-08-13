@@ -4,7 +4,7 @@ from string import Template
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPolygonF
-from PySide6.QtWidgets import QProxyStyle, QStyle
+from PySide6.QtWidgets import QProxyStyle, QStyle, QToolButton
 
 # ───────────────────────────── 色板 ─────────────────────────────
 
@@ -82,6 +82,11 @@ QToolBar {
     padding: 4px 10px;
     spacing: 2px;
 }
+QToolBar::separator {
+    width: 1px;
+    margin: 6px 10px;
+    background-color: $border;
+}
 QToolBar QToolButton {
     background: transparent;
     border: none;
@@ -89,11 +94,19 @@ QToolBar QToolButton {
     padding: 5px 12px;
     color: $text_secondary;
     font-size: 13px;
+    font-weight: 500;
 }
 QToolBar QToolButton:hover { background-color: $primary_bg; color: $primary; }
 QToolBar QToolButton:pressed,
 QToolBar QToolButton:checked { background-color: $primary_bg_hover; color: $primary; }
 QToolBar QToolButton:disabled { color: $text_muted; }
+QToolBar QToolButton::menu-indicator {
+    width: 10px;
+    height: 10px;
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 5px;
+}
 
 /* ══ 标签页（下划线式）══ */
 QTabWidget::pane {
@@ -110,6 +123,7 @@ QTabBar::tab {
     margin-right: 2px;
     color: $text_secondary;
     font-size: 13px;
+    font-weight: 500;
 }
 QTabBar::tab:hover { color: $primary; }
 QTabBar::tab:selected {
@@ -499,7 +513,38 @@ QPushButton#sponsorBtn:hover {
     background-color: $primary_bg;
     border-color: $primary;
     color: $primary;
-}""")
+}
+
+/* ══ 帮助窗口 ══ */
+QListWidget#chapterList {
+    border: 1px solid $border;
+    border-radius: 8px;
+    background-color: $surface;
+    outline: none;
+}
+QListWidget#chapterList::item {
+    padding: 9px 14px;
+    border: none;
+    border-radius: 6px;
+    color: $text_secondary;
+    font-size: 13px;
+}
+QListWidget#chapterList::item:hover { background-color: $surface_alt; color: $text; }
+QListWidget#chapterList::item:selected {
+    background-color: $primary_bg;
+    border-left: 3px solid $primary;
+    color: $primary;
+}
+QTextBrowser#helpBrowser {
+    border: 1px solid $border;
+    border-radius: 8px;
+    background-color: $surface;
+    padding: 6px;
+}
+QTextBrowser#helpBrowser h2 { color: $text; font-size: 17px; }
+QTextBrowser#helpBrowser h3 { color: $primary; font-size: 14px; }
+QTextBrowser#helpBrowser a { color: $primary; }
+""")
 
 
 # ───────────────────────────── 接口 ─────────────────────────────
@@ -523,6 +568,24 @@ class ThemeProxyStyle(QProxyStyle):
             painter.setBrush(color)
             painter.drawPolygon(
                 QPolygonF([QPointF(x - 5, y), QPointF(x + 5, y), QPointF(x, y + 5)])
+            )
+            painter.restore()
+            return
+        if element == QStyle.PrimitiveElement.PE_IndicatorArrowDown and (
+            isinstance(widget, QToolButton) and widget.menu() is not None
+        ):
+            pal = PALETTES[self.theme]
+            enabled = widget.isEnabled()
+            color = QColor(pal["text_secondary"] if enabled else pal["text_muted"])
+            r = option.rect
+            x = r.center().x()
+            y = r.center().y() - 2
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(color)
+            painter.drawPolygon(
+                QPolygonF([QPointF(x - 4, y), QPointF(x + 4, y), QPointF(x, y + 4)])
             )
             painter.restore()
             return

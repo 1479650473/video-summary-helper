@@ -256,6 +256,20 @@ def icon_heart(color: str, size: int = 48) -> QIcon:
     return QIcon(pm)
 
 
+def icon_help(color: str, size: int = 48) -> QIcon:
+    pm, p = _canvas(size)
+    _line_pen(p, color, size)
+    w = size
+    p.drawEllipse(QRectF(w * 0.12, w * 0.12, w * 0.76, w * 0.76))
+    p.drawArc(QRectF(w * 0.30, w * 0.26, w * 0.26, w * 0.22), 20 * 16, 230 * 16)
+    p.drawLine(QPointF(w * 0.50, w * 0.50), QPointF(w * 0.50, w * 0.62))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(QRectF(w * 0.44, w * 0.70, w * 0.12, w * 0.12))
+    p.end()
+    return QIcon(pm)
+
+
 def tool_icons(palette: dict) -> dict:
     """当前主题下工具栏图标集合。"""
     col = palette["text_secondary"]
@@ -267,6 +281,7 @@ def tool_icons(palette: dict) -> dict:
         "settings": make_gear_icon(color=col),
         "about": icon_info(col),
         "support": icon_heart(col),
+        "help": icon_help(col),
     }
 
 
