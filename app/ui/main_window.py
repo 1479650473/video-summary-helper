@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QShortcut
+from PySide6.QtCore import QDate, QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -23,6 +23,7 @@ from app import config
 from app.models import Record, Task, TranscriptResult
 from app.services import record_store
 from app.services.summarizer import MODES, DEFAULT_MODE
+from app.services.updater import RELEASE_URL, UpdateChecker
 from app.ui import icons, settings_dialog, styles
 from app.ui.records_view import RecordsView
 from app.ui.summary_view import SummaryView
@@ -104,6 +105,44 @@ class MainWindow(QMainWindow):
         self._update_state()
         self._restore_geometry()
         self._maybe_show_startup_support()
+        self._maybe_check_update()
+
+    # ---------- 自动更新 ----------
+    def _maybe_check_update(self) -> None:
+        """每天最多检查一次；被忽略的版本不再提示；任何失败静默。"""
+        today = QDate.currentDate().toString("yyyy-MM-dd")
+        if self._qsettings.value("update_check_date") == today:
+            return
+        QTimer.singleShot(2500, self._check_update)
+
+    def _check_update(self) -> None:
+        self._updater = UpdateChecker(self)
+        self._updater.update_found.connect(self._on_update_found)
+        self._updater.checked.connect(self._on_update_checked)
+        self._updater.start()
+
+    def _on_update_checked(self) -> None:
+        self._qsettings.setValue("update_check_date", QDate.currentDate().toString("yyyy-MM-dd"))
+
+    def _on_update_found(self, tag: str) -> None:
+        self._on_update_checked()
+        if self._qsettings.value("update_ignored_version") == tag:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("发现新版本")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"发现新版本 v{tag}")
+        box.setInformativeText(
+            f"当前版本 v{config.APP_VERSION}。新版本可能包含功能优化与问题修复，是否前往下载？"
+        )
+        btn_download = box.addButton("前往下载", QMessageBox.AcceptRole)
+        btn_ignore = box.addButton("忽略此版本", QMessageBox.DestructiveRole)
+        box.addButton("稍后再说", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_download:
+            QDesktopServices.openUrl(QUrl(f"{RELEASE_URL}/tag/{tag}"))
+        elif box.clickedButton() is btn_ignore:
+            self._qsettings.setValue("update_ignored_version", tag)
 
     # ---------- 启动弹窗 ----------
     def _maybe_show_startup_support(self) -> None:

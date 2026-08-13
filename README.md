@@ -1,6 +1,7 @@
 # 视频内容总结助手（Video Summary Helper）
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/1479650473/video-summary-helper)](https://github.com/1479650473/video-summary-helper/releases)
 
 把老师录制的论文修改意见视频（或腾讯会议录像）上传后，自动完成：
 **语音转字幕 → AI 提炼修改意见 → 导出 Word/Markdown → 可继续追问**
@@ -25,6 +26,10 @@
   - 总结 (.md / .docx)：按优先级排序，文件末尾含「追问记录」章节
 - 对话式追问：继续问"第三条意见具体指哪部分？"等，追问内容随总结一并导出
 - 「处理记录」页：每次处理的视频自动保存完整快照（字幕/意见/追问），可随时载入回顾；右键删除记录（可连带删除音频文件）；「数据管理」可清理音频提取文件与识别模型，由你决定保留哪些数据
+- 深色科技风主题（蓝黑底 + 蓝紫渐变），设置中可切换亮色 / 暗色，即时生效
+- 右下角个人署名水印，鼠标穿透不遮挡操作，随主题自动适配
+- 「支持作者」：微信赞赏码 / 支付宝收款码 / 作者 GitHub 主页；启动时自动弹出打赏窗口（可选「不再提醒」）
+- 自动更新检查：启动时静默查询 GitHub 最新版本（每天一次），有新版本时提示下载
 
 ## 运行环境
 
@@ -49,14 +54,22 @@ python -m venv .venv
 ## 打包为独立应用（无需 Python 环境）
 
 ```powershell
+# 1. 安装 PyInstaller 并打包（spec 已配置资源与图标）
 .\.venv\Scripts\pip install pyinstaller
-.\.venv\Scripts\python -m PyInstaller --name "视频总结助手" --windowed --noconfirm --clean `
-  --collect-all imageio_ffmpeg --collect-all faster_whisper --collect-all ctranslate2 `
-  --collect-all av --collect-all tokenizers main.py
+.\.venv\Scripts\python -m PyInstaller "视频总结助手.spec" --noconfirm --clean
 ```
 
 产物在 `dist/视频总结助手/`，双击 `视频总结助手.exe` 即可运行（首次约 450MB）。
 打包后数据（模型缓存、记录、配置）保存在 exe 同目录下的 `work/`、`records.json`、`settings.json`。
+
+### 制作安装程序（可选，需安装 Inno Setup 6）
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+```
+
+产物 `dist/视频总结助手-setup-*.exe`：用户级安装（无需管理员权限），带开始菜单 /
+桌面快捷方式与卸载入口。也可以直接从 GitHub Releases 下载 zip 或安装包。
 
 打包自检（验证 ffmpeg/模型/转写链路正常）：
 ```
@@ -89,8 +102,9 @@ python -m venv .venv
 main.py                      # 入口
 app/
 ├── models.py                # 数据模型（字幕段/修改意见/任务）
-├── config.py                # 配置读写（settings.json）
+├── config.py                # 配置读写（settings.json）+ 版本号
 ├── workers.py               # 后台线程（转写/总结/追问）
+├── resources/               # 收款码/应用图标等资源
 ├── services/
 │   ├── audio_extract.py     # ffmpeg 提取音频
 │   ├── asr.py               # faster-whisper 本地转写
@@ -98,13 +112,17 @@ app/
 │   ├── playback.py          # 播放编码检测 + 自动转码
 │   ├── summarizer.py        # DeepSeek 总结（三种模式）+ 追问
 │   ├── exporter.py          # 字幕/总结导出（txt/Markdown/Word）
-│   └── record_store.py      # 处理记录存取（records.json）
+│   ├── record_store.py      # 处理记录存取（records.json）
+│   └── updater.py           # 自动更新检查（GitHub Releases）
 └── ui/
     ├── main_window.py       # 主窗口
     ├── transcript_view.py   # 字幕同步浏览/编辑
     ├── summary_view.py      # 意见卡片 + 追问
     ├── records_view.py      # 处理记录 + 数据管理
-    └── settings_dialog.py   # 设置页
+    ├── settings_dialog.py   # 设置页
+    ├── support_dialog.py    # 支持作者 / 关于对话框
+    ├── icons.py             # 自绘线性图标
+    └── styles.py            # 亮/暗主题 QSS
 ```
 
 ## 隐私说明

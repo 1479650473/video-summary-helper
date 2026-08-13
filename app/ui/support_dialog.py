@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app import config
+
 SPONSORS_URL = "https://github.com/1479650473"
 
 _QR_MAX = QSize(300, 300)
@@ -132,7 +134,7 @@ class AboutDialog(QDialog):
         icon_lbl.setAlignment(Qt.AlignCenter)
         root.addWidget(icon_lbl)
 
-        title = QLabel("<h3>视频内容总结助手 v1.1.2</h3>")
+        title = QLabel(f"<h3>视频内容总结助手 v{config.APP_VERSION}</h3>")
         title.setAlignment(Qt.AlignCenter)
         root.addWidget(title)
 
