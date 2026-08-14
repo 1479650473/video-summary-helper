@@ -1,3 +1,5 @@
+import re
+
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -18,17 +20,27 @@ _PRIORITY_DARK = {"高": "#F87171", "中": "#FBBF24", "低": "#4ADE80"}
 _PRIORITY_LIGHT = {"高": "#DC2626", "中": "#B45309", "低": "#15803D"}
 
 
+def parse_time_range(text: str) -> float:
+    """'12:30 - 15:00' → 750.0（秒）；解析失败返回 0。"""
+    m = re.match(r"\s*(\d+):(\d{2})", text.strip())
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2))
+    return 0.0
+
+
 def _badge_qss(text: str) -> str:
     palette = _PRIORITY_DARK if current_theme() == "dark" else _PRIORITY_LIGHT
     c = palette.get(text, "#97A1B5")
     return (
         "border: 1px solid transparent; border-radius: 8px; padding: 1px 10px; "
-        f"color: {c}; background: {c}40; font-size: 12px; font-weight: 600;"
+        f"color: {c}; background: {c}2E; border-color: {c}; font-size: 12px; font-weight: 600;"
     )
 
 
 class _ItemCard(QFrame):
-    """总结条目卡片：顶部蓝紫渐变条 + 半透明优先级徽章。"""
+    """总结条目卡片：顶部蓝紫渐变条 + 半透明优先级徽章 + 可点击时间段。"""
+
+    seek = Signal(float)
 
     def __init__(self, index: int, item: ReviewItem, labels: dict, parent=None):
         super().__init__(parent)
@@ -61,9 +73,14 @@ class _ItemCard(QFrame):
         bv.addLayout(top)
 
         if item.time_range:
-            time_lbl = QLabel(f"{labels['time']}：{item.time_range}")
-            time_lbl.setStyleSheet(f"color: {pal['text_muted']}; font-size: 12px;")
-            bv.addWidget(time_lbl)
+            btn_time = QPushButton(f"\u25B6  {labels['time']}：{item.time_range}")
+            btn_time.setObjectName("timeLinkBtn")
+            btn_time.setCursor(Qt.PointingHandCursor)
+            btn_time.setToolTip("点击跳转到字幕页并播放该时间段")
+            btn_time.clicked.connect(
+                lambda: self.seek.emit(parse_time_range(item.time_range))
+            )
+            bv.addWidget(btn_time, 0, Qt.AlignLeft)
 
         if item.problem:
             problem = QLabel(f"{labels['desc']}：{item.problem}")
@@ -82,6 +99,7 @@ class _ItemCard(QFrame):
 class SummaryView(QWidget):
     request_summarize = Signal()
     request_followup = Signal(str)
+    seek_requested = Signal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -206,7 +224,9 @@ class SummaryView(QWidget):
         self.scroll.setVisible(True)
         self.empty_state.setVisible(False)
         for i, it in enumerate(items, 1):
-            self.cards_layout.addWidget(_ItemCard(i, it, self.labels))
+            card = _ItemCard(i, it, self.labels)
+            card.seek.connect(self.seek_requested.emit)
+            self.cards_layout.addWidget(card)
         self.lbl_count.setText(f"共 {len(items)} 条内容")
 
     # ── 气泡对话 ──

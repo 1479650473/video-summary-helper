@@ -1,6 +1,6 @@
 ; 视频内容总结助手 安装脚本（Inno Setup 6）
 #define MyAppName "视频内容总结助手"
-#define MyAppVersion "1.1.5"
+#define MyAppVersion "1.1.6"
 #define MyAppPublisher "SiYuan-Chen"
 #define MyAppURL "https://github.com/1479650473/video-summary-helper"
 #define MyAppExeName "视频总结助手.exe"

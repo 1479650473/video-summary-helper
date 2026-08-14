@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -128,7 +128,30 @@ class TranscriptView(QWidget):
         self._player.durationChanged.connect(self._on_duration)
         self._player.playbackStateChanged.connect(self._on_state)
 
+        self._setup_shortcuts()
         self.refresh_icons()
+
+    # ── 播放快捷键 ──
+    def _setup_shortcuts(self) -> None:
+        QShortcut(QKeySequence(Qt.Key_Space), self, self.toggle_play)
+        QShortcut(QKeySequence(Qt.Key_Left), self, lambda: self._skip(-5))
+        QShortcut(QKeySequence(Qt.Key_Right), self, lambda: self._skip(5))
+        QShortcut(QKeySequence(Qt.Key_Up), self, self._vol_up)
+        QShortcut(QKeySequence(Qt.Key_Down), self, self._vol_down)
+
+    def _vol_up(self) -> None:
+        self.vol_slider.setValue(min(self.vol_slider.value() + 5, 100))
+
+    def _vol_down(self) -> None:
+        self.vol_slider.setValue(max(self.vol_slider.value() - 5, 0))
+
+    def seek_to(self, sec: float) -> None:
+        """跳转到指定秒数并播放（供总结卡片时间段跳转）。"""
+        if self._player.duration() <= 0:
+            return
+        pos = max(0, min(int(sec * 1000), self._player.duration()))
+        self._player.setPosition(pos)
+        self._player.play()
 
     # ── 图标/主题 ──
     def refresh_icons(self) -> None:
@@ -160,6 +183,10 @@ class TranscriptView(QWidget):
         self._highlight_current(self._player.position() / 1000)
 
     def toggle_play(self) -> None:
+        from PySide6.QtWidgets import QAbstractItemView
+
+        if self.list.state() == QAbstractItemView.EditingState:
+            return
         if self._player.playbackState() == QMediaPlayer.PlayingState:
             self._player.pause()
         else:

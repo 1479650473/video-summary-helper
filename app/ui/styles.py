@@ -24,6 +24,8 @@ DARK = {
     "primary_active": "#2D74E0",
     "primary_bg": "#1B2C4E",
     "primary_bg_hover": "#223762",
+    "tab_selected_bg": "rgba(61, 139, 255, 0.16)",
+    "tab_hover_bg": "rgba(61, 139, 255, 0.08)",
     "accent2": "#8B7CFF",
     "success": "#34D399",
     "warning": "#FBBF24",
@@ -49,6 +51,8 @@ LIGHT = {
     "primary_active": "#1D4ED8",
     "primary_bg": "#EBF1FE",
     "primary_bg_hover": "#DCE7FD",
+    "tab_selected_bg": "rgba(37, 99, 235, 0.10)",
+    "tab_hover_bg": "rgba(37, 99, 235, 0.05)",
     "accent2": "#7C5CFC",
     "success": "#16A34A",
     "warning": "#F59E0B",
@@ -119,16 +123,18 @@ QTabBar::tab {
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
+    border-radius: 7px 7px 0 0;
     padding: 9px 24px;
     margin-right: 2px;
     color: $text_secondary;
     font-size: 13px;
     font-weight: 500;
 }
-QTabBar::tab:hover { color: $primary; }
+QTabBar::tab:hover { color: $primary; background-color: $tab_hover_bg; }
 QTabBar::tab:selected {
     color: $primary;
     border-bottom: 2px solid $primary;
+    background-color: $tab_selected_bg;
     font-weight: 600;
 }
 
@@ -146,6 +152,22 @@ QPushButton {
 QPushButton:hover { background-color: $primary_hover; }
 QPushButton:pressed { background-color: $primary_active; }
 QPushButton:disabled { background-color: $border; color: $text_muted; }
+
+QPushButton#primaryBtn {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                      stop:0 $primary, stop:1 $primary_active);
+    color: #FFFFFF;
+    border: none;
+    border-radius: 18px;
+    padding: 7px 20px;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton#primaryBtn:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                      stop:0 $primary_hover, stop:1 $primary);
+}
+QPushButton#primaryBtn:pressed { background-color: $primary_active; }
 
 QPushButton#secondaryBtn,
 QPushButton#controlBtn {
@@ -464,8 +486,8 @@ QFrame#cardAccent {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                                       stop:0 $primary, stop:1 $accent2);
     border-radius: 11px 11px 0 0;
-    min-height: 4px;
-    max-height: 4px;
+    min-height: 5px;
+    max-height: 5px;
 }
 
 /* ══ 聊天气泡 ══ */
@@ -493,6 +515,36 @@ QLabel#muted { color: $text_muted; font-size: 12px; }
 QLabel#secondary { color: $text_secondary; font-size: 12px; }
 QLabel#accent { color: $primary; }
 QLabel#emptyHint { color: $text_muted; font-size: 14px; }
+QLabel#timeLink { color: $primary; font-size: 12px; }
+QLabel#timeLink:hover { color: $primary_hover; }
+QPushButton#timeLinkBtn {
+    background: transparent;
+    border: none;
+    color: $primary;
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    padding: 2px 0;
+}
+QPushButton#timeLinkBtn:hover { color: $primary_hover; }
+QPushButton#timeLinkBtn:pressed { color: $primary_active; }
+
+/* ══ 拖拽导入提示 ══ */
+QWidget#dragOverlay {
+    background-color: rgba(8, 12, 22, 0.60);
+}
+QFrame#dragHint {
+    background-color: $surface;
+    border: 3px dashed $primary;
+    border-radius: 16px;
+}
+QFrame#dragHint QLabel {
+    background: transparent;
+    border: none;
+    color: $text;
+    font-size: 16px;
+    font-weight: 600;
+}
 
 /* ══ 支持作者 / 关于 ══ */
 QLabel#headline { font-size: 15px; font-weight: 600; color: $text; }

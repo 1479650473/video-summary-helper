@@ -66,10 +66,9 @@ def icon_refresh(color: str, size: int = 48) -> QIcon:
 
 def icon_stop(color: str, size: int = 48) -> QIcon:
     pm, p = _canvas(size)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(color))
+    _line_pen(p, color, size)
     w = size
-    p.drawRoundedRect(QRectF(w * 0.28, w * 0.28, w * 0.44, w * 0.44), w * 0.06, w * 0.06)
+    p.drawRoundedRect(QRectF(w * 0.26, w * 0.26, w * 0.48, w * 0.48), w * 0.08, w * 0.08)
     p.end()
     return QIcon(pm)
 
@@ -242,8 +241,7 @@ def make_app_icon(size: int = 256) -> QIcon:
 
 def icon_heart(color: str, size: int = 48) -> QIcon:
     pm, p = _canvas(size)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(color))
+    _line_pen(p, color, size, 0.09)
     w = size
     path = QPainterPath()
     path.moveTo(w * 0.50, w * 0.88)

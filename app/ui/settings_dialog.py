@@ -136,8 +136,11 @@ class SettingsDialog(QDialog):
         asr_form.addRow("", whisper_hint)
 
         self.language = QComboBox()
-        self.language.addItems(["zh", "auto", "en"])
-        self.language.setCurrentText(settings.get("language", "zh"))
+        self.language.addItem("中文 (zh)", "zh")
+        self.language.addItem("自动检测 (auto)", "auto")
+        self.language.addItem("英语 (en)", "en")
+        idx = self.language.findData(settings.get("language", "zh"))
+        self.language.setCurrentIndex(max(idx, 0))
         asr_form.addRow("识别语言", self.language)
 
         self.hf_endpoint = QLineEdit(settings.get("hf_endpoint", "https://hf-mirror.com"))
@@ -198,7 +201,7 @@ class SettingsDialog(QDialog):
             "llm_model": self.llm_model.currentData(),
             "summary_mode": self.summary_mode.currentData(),
             "whisper_model": self.whisper_model.currentData(),
-            "language": self.language.currentText(),
+            "language": self.language.currentData(),
             "hf_endpoint": self.hf_endpoint.text().strip(),
             "theme": self.theme_combo.currentData(),
         }

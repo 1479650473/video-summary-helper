@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -78,13 +79,14 @@ class _WatermarkLabel(QLabel):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("视频内容总结助手")
+        self.setWindowTitle(f"视频内容总结助手 v{config.APP_VERSION}")
         self.resize(1280, 800)
         self.setAcceptDrops(True)
         self.setWindowIcon(icons.make_app_icon())
 
         self.settings = config.load_settings()
         config.apply_env(self.settings)
+        styles.apply_theme(QApplication.instance(), self.settings.get("theme", "dark"))
         self.task = Task()
         self._worker = None
         self._followup_worker = None
@@ -226,6 +228,7 @@ class MainWindow(QMainWindow):
         self.summary_view = SummaryView()
         self.summary_view.request_summarize.connect(self.start_summarize)
         self.summary_view.request_followup.connect(self.start_followup)
+        self.summary_view.seek_requested.connect(self._seek_to_time)
         self.records_view = RecordsView()
         self.records_view.record_load_requested.connect(self.load_record)
         self.records_view.record_deleted.connect(self._on_record_deleted)
@@ -239,6 +242,24 @@ class MainWindow(QMainWindow):
 
         self.watermark = _WatermarkLabel(central)
         self.watermark.raise_()
+
+        self.drag_overlay = QWidget(central)
+        self.drag_overlay.setObjectName("dragOverlay")
+        self.drag_overlay.setAttribute(Qt.WA_StyledBackground, True)
+        self.drag_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.drag_overlay.setVisible(False)
+
+        self.drag_hint = QFrame(self.drag_overlay)
+        self.drag_hint.setObjectName("dragHint")
+        self.drag_hint.setFixedSize(460, 150)
+        hint_layout = QVBoxLayout(self.drag_hint)
+        hint_layout.setContentsMargins(20, 20, 20, 20)
+        hint_text = QLabel("松开鼠标，导入视频 / 录音\n支持 mp4 · mkv · mov · webm · mp3 · wav 等")
+        hint_text.setAlignment(Qt.AlignCenter)
+        hint_text.setWordWrap(True)
+        hint_layout.addWidget(hint_text)
+        self.drag_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.drag_overlay.raise_()
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("主工具栏")
@@ -303,7 +324,7 @@ class MainWindow(QMainWindow):
         self._reset_task_state()
         fname = Path(video_path).name
         self.lbl_file.setText(fname)
-        self.setWindowTitle(f"视频内容总结助手 - {fname}")
+        self.setWindowTitle(f"视频内容总结助手 v{config.APP_VERSION} - {fname}")
         self.tabs.setCurrentIndex(0)
         self.statusBar().showMessage("正在提取音频并转写字幕…")
         self._start_transcribe(video_path)
@@ -531,6 +552,13 @@ class MainWindow(QMainWindow):
         if self.tabs.widget(index) is self.records_view:
             self._refresh_records()
 
+    def _seek_to_time(self, sec: float) -> None:
+        """从总结卡片跳转到字幕页并播放对应时间段。"""
+        if sec <= 0:
+            return
+        self.tabs.setCurrentIndex(0)
+        self.transcript_view.seek_to(sec)
+
     # ---------- 导出 ----------
     def _export(self, suffix: str, default_name: str, save_func) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -680,24 +708,38 @@ class MainWindow(QMainWindow):
     def _setup_shortcuts(self) -> None:
         QShortcut("Ctrl+O", self, self.import_video)
         QShortcut("Ctrl+Q", self, self.close)
+        QShortcut("Ctrl+1", self, lambda: self.tabs.setCurrentIndex(0))
+        QShortcut("Ctrl+2", self, lambda: self.tabs.setCurrentIndex(1))
+        QShortcut("Ctrl+3", self, lambda: self.tabs.setCurrentIndex(2))
+        QShortcut("F1", self, self._open_help)
+        QShortcut("Ctrl+,", self, self.open_settings)
 
     # ---------- 拖拽导入 ----------
-    def dragEnterEvent(self, event) -> None:
+    def _is_valid_drag(self, event) -> bool:
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 if url.toLocalFile().lower().endswith(
                     (".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv",
                      ".m4v", ".ts", ".mp3", ".wav", ".m4a", ".aac")
                 ):
-                    event.acceptProposedAction()
-                    return
-        event.ignore()
+                    return True
+        return False
+
+    def dragEnterEvent(self, event) -> None:
+        if self._is_valid_drag(event):
+            event.acceptProposedAction()
+            self.drag_overlay.setVisible(True)
+            self.drag_overlay.raise_()
 
     def dragMoveEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
+    def dragLeaveEvent(self, event) -> None:
+        self.drag_overlay.setVisible(False)
+
     def dropEvent(self, event) -> None:
+        self.drag_overlay.setVisible(False)
         paths = [url.toLocalFile() for url in event.mimeData().urls()]
         valid = [p for p in paths if Path(p).suffix.lower() in (
             ".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".m4v", ".ts",
@@ -752,7 +794,13 @@ class MainWindow(QMainWindow):
     # ---------- 窗口记忆 ----------
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self.watermark.place(self.centralWidget().width(), self.centralWidget().height())
+        cw = self.centralWidget()
+        self.watermark.place(cw.width(), cw.height())
+        self.drag_overlay.setGeometry(0, 0, cw.width(), cw.height())
+        self.drag_hint.move(
+            (cw.width() - self.drag_hint.width()) // 2,
+            (cw.height() - self.drag_hint.height()) // 2,
+        )
 
     def _restore_geometry(self) -> None:
         geo = self._qsettings.value("geometry")
