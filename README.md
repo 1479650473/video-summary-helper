@@ -1,5 +1,7 @@
 # 视频内容总结助手（Video Summary Helper）
 
+[English](README.en.md) | 中文
+
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/1479650473/video-summary-helper)](https://github.com/1479650473/video-summary-helper/releases)
 
